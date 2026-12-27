@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Leitra Funk</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Kopf -->
+      <header class="topbar">
+        <div class="brand">
+          <span class="dot" id="statusDot"></span>
+          <span class="brand-name">Leitra Funk</span>
+        </div>
+        <span class="chan" id="topChannel"></span>
+      </header>
+
+      <!-- Verbindungs-Ansicht -->
+      <section id="connectView" class="view">
+        <h1 class="h1">Einwählen</h1>
+        <p class="muted">
+          Verbinde dich mit dem Leitra-Funk deiner Fraktion. Du brauchst die
+          Server-Adresse und ein Funk-Token (siehe README).
+        </p>
+
+        <label class="field">
+          <span>Server</span>
+          <input id="serverUrl" type="text" placeholder="wss://beta-leitra.duckdns.org" />
+        </label>
+
+        <label class="field">
+          <span>Funk-Token</span>
+          <textarea id="token" rows="3" placeholder="Token hier einfügen…"></textarea>
+        </label>
+
+        <div id="tokenInfo" class="token-info hidden"></div>
+        <div id="connectError" class="error hidden"></div>
+
+        <button id="connectBtn" class="btn btn-accent">Einwählen</button>
+      </section>
+
+      <!-- Funk-Ansicht -->
+      <section id="funkView" class="view hidden">
+        <!-- Push-to-Talk -->
+        <div class="ptt-wrap">
+          <button id="pttBtn" class="ptt" title="Sprechen">
+            <svg viewBox="0 0 24 24" class="mic" aria-hidden="true">
+              <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Z"/>
+              <path d="M19 11a7 7 0 0 1-14 0M12 18v3"/>
+            </svg>
+            <span id="pttLabel">Sprechen</span>
+          </button>
+          <div class="level"><div id="levelBar" class="level-bar"></div></div>
+          <p class="muted small" id="pttHint"></p>
+        </div>
+
+        <!-- Steuerung -->
+        <div class="controls">
+          <div class="row">
+            <span class="lbl">Sprechtaste (global)</span>
+            <button id="keyBtn" class="chip">F8</button>
+          </div>
+          <div class="row">
+            <span class="lbl">Modus</span>
+            <div class="seg">
+              <button data-mode="hold" class="seg-btn active">Halten</button>
+              <button data-mode="toggle" class="seg-btn">Umschalten</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="lbl">Lautstärke</span>
+            <div class="vol">
+              <button id="muteBtn" class="chip icon-only" title="Empfang stumm">🔊</button>
+              <input id="volume" type="range" min="0" max="1" step="0.01" value="1" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Teilnehmer -->
+        <div class="members">
+          <div class="members-head">Im Kanal <span id="memberCount" class="count">0</span></div>
+          <div id="memberList" class="member-list"></div>
+        </div>
+
+        <button id="leaveBtn" class="btn btn-ghost">Verlassen</button>
+      </section>
+    </div>
+
+    <script src="main.js"></script>
+  </body>
+</html>

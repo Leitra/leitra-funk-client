@@ -1,0 +1,669 @@
+// Leitra Funk – Client-Logik (Vanilla JS, läuft in der Tauri-WebView).
+//
+// Spricht dasselbe Backend wie das Web-Dashboard:
+//   - WebSocket-Signaling:  wss://<server>/funk-ws?token=<token>
+//   - WebRTC-Mesh:          Audio direkt Peer-zu-Peer, PTT schaltet den Track.
+// Protokoll identisch zum Dashboard (welcome / peer-join / peer-leave /
+// talking / signal). Es wird keine Logik dupliziert, nur dieselbe Verbindung.
+
+const TAURI = window.__TAURI__;
+const invoke = TAURI?.core?.invoke;
+const tauriListen = TAURI?.event?.listen;
+const isTauri = Boolean(invoke && tauriListen);
+
+const ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];
+
+// --- Einstellungen (persistiert) -------------------------------------------
+const store = {
+  get(k, d) {
+    try {
+      const v = localStorage.getItem("funk:" + k);
+      return v === null ? d : v;
+    } catch {
+      return d;
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem("funk:" + k, v);
+    } catch {
+      /* ignorieren */
+    }
+  },
+};
+
+// --- Zustand ----------------------------------------------------------------
+const state = {
+  ws: null,
+  pcs: new Map(), // peerId -> RTCPeerConnection
+  audio: new Map(), // peerId -> HTMLAudioElement
+  members: new Map(), // peerId -> { name, rank, talking }
+  localStream: null,
+  localTrack: null,
+  selfId: null,
+  selfName: "Du",
+  transmitting: false,
+  pttMode: store.get("ptt-mode", "hold"),
+  pttKey: store.get("ptt-key", "F8"),
+  volume: Number(store.get("volume", "1")),
+  incomingMuted: false,
+  capturing: false,
+  audioCtx: null,
+  analyser: null,
+  raf: null,
+};
+
+// --- DOM --------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const el = {
+  statusDot: $("statusDot"),
+  topChannel: $("topChannel"),
+  connectView: $("connectView"),
+  funkView: $("funkView"),
+  serverUrl: $("serverUrl"),
+  token: $("token"),
+  tokenInfo: $("tokenInfo"),
+  connectError: $("connectError"),
+  connectBtn: $("connectBtn"),
+  pttBtn: $("pttBtn"),
+  pttLabel: $("pttLabel"),
+  pttHint: $("pttHint"),
+  levelBar: $("levelBar"),
+  keyBtn: $("keyBtn"),
+  muteBtn: $("muteBtn"),
+  volume: $("volume"),
+  memberList: $("memberList"),
+  memberCount: $("memberCount"),
+  leaveBtn: $("leaveBtn"),
+};
+
+// --- Hilfen -----------------------------------------------------------------
+function b64urlToJson(part) {
+  let s = part.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const text = new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}
+
+function decodeToken(token) {
+  try {
+    const dot = token.indexOf(".");
+    if (dot <= 0) return null;
+    return b64urlToJson(token.slice(0, dot));
+  } catch {
+    return null;
+  }
+}
+
+function buildWsUrl(server, token) {
+  let s = (server || "").trim().replace(/\/+$/, "");
+  if (s.startsWith("http://")) s = "ws://" + s.slice(7);
+  else if (s.startsWith("https://")) s = "wss://" + s.slice(8);
+  else if (!s.startsWith("ws://") && !s.startsWith("wss://")) s = "wss://" + s;
+  if (!/\/funk-ws$/.test(s)) s += "/funk-ws";
+  return `${s}?token=${encodeURIComponent(token)}`;
+}
+
+function setStatus(kind) {
+  el.statusDot.className = "dot" + (kind ? " " + kind : "");
+}
+
+/** KeyboardEvent.code -> Tauri-Accelerator. null = nicht unterstützt. */
+function codeToAccelerator(code) {
+  if (code === "Space") return "Space";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  const map = {
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    Enter: "Enter",
+    Tab: "Tab",
+  };
+  return map[code] || null;
+}
+
+// --- WebAudio-Beeps ---------------------------------------------------------
+function audioCtx() {
+  if (!state.audioCtx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    state.audioCtx = new C();
+  }
+  if (state.audioCtx.state === "suspended") state.audioCtx.resume();
+  return state.audioCtx;
+}
+function beep(freq, ms, gain = 0.05) {
+  try {
+    const ctx = audioCtx();
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.value = freq;
+    g.gain.value = gain;
+    osc.connect(g);
+    g.connect(ctx.destination);
+    const now = ctx.currentTime;
+    osc.start(now);
+    g.gain.setValueAtTime(gain, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + ms / 1000);
+    osc.stop(now + ms / 1000 + 0.02);
+  } catch {
+    /* optional */
+  }
+}
+
+// --- Signaling senden -------------------------------------------------------
+function send(obj) {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(obj));
+  }
+}
+
+// --- WebRTC -----------------------------------------------------------------
+function applyVolume() {
+  const v = state.incomingMuted ? 0 : state.volume;
+  for (const a of state.audio.values()) a.volume = v;
+}
+
+function attachAudio(peerId, stream) {
+  let a = state.audio.get(peerId);
+  if (!a) {
+    a = new Audio();
+    a.autoplay = true;
+    state.audio.set(peerId, a);
+  }
+  a.srcObject = stream;
+  a.volume = state.incomingMuted ? 0 : state.volume;
+  a.play().catch(() => {});
+}
+
+function closePeer(peerId) {
+  const pc = state.pcs.get(peerId);
+  if (pc) {
+    pc.onicecandidate = pc.ontrack = pc.onconnectionstatechange = null;
+    try {
+      pc.close();
+    } catch {}
+    state.pcs.delete(peerId);
+  }
+  const a = state.audio.get(peerId);
+  if (a) {
+    try {
+      a.pause();
+      a.srcObject = null;
+    } catch {}
+    state.audio.delete(peerId);
+  }
+}
+
+function ensurePeer(peerId) {
+  let pc = state.pcs.get(peerId);
+  if (pc) return pc;
+  pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  state.pcs.set(peerId, pc);
+  if (state.localStream) {
+    for (const t of state.localStream.getTracks()) pc.addTrack(t, state.localStream);
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) send({ t: "signal", to: peerId, data: { candidate: e.candidate } });
+  };
+  pc.ontrack = (e) => {
+    if (e.streams[0]) attachAudio(peerId, e.streams[0]);
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === "failed") closePeer(peerId);
+  };
+  return pc;
+}
+
+async function makeOffer(peerId) {
+  const pc = ensurePeer(peerId);
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    send({ t: "signal", to: peerId, data: { sdp: pc.localDescription } });
+  } catch {}
+}
+
+async function onSignal(from, data) {
+  const pc = ensurePeer(from);
+  try {
+    if (data.sdp) {
+      await pc.setRemoteDescription(data.sdp);
+      if (data.sdp.type === "offer") {
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        send({ t: "signal", to: from, data: { sdp: pc.localDescription } });
+      }
+    } else if (data.candidate) {
+      await pc.addIceCandidate(data.candidate);
+    }
+  } catch {}
+}
+
+// --- Teilnehmer rendern -----------------------------------------------------
+function renderMembers() {
+  el.memberCount.textContent = String(state.members.size + 1);
+  const rows = [];
+  rows.push(memberRow(state.selfName + " (du)", null, state.transmitting));
+  for (const m of state.members.values()) rows.push(memberRow(m.name, m.rank, m.talking));
+  el.memberList.innerHTML = rows.join("");
+}
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+function memberRow(name, rank, talking) {
+  const initial = esc((name || "?").trim().charAt(0).toUpperCase() || "?");
+  return (
+    `<div class="member${talking ? " tx" : ""}">` +
+    `<span class="avatar">${initial}</span>` +
+    `<span class="name">${esc(name)}</span>` +
+    (rank ? `<span class="rank">${esc(rank)}</span>` : "") +
+    (talking ? `<span class="talking">spricht</span>` : "") +
+    `</div>`
+  );
+}
+
+// --- Senden (PTT) -----------------------------------------------------------
+function startTx() {
+  if (state.transmitting || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  if (!state.localTrack) return;
+  state.transmitting = true;
+  state.localTrack.enabled = true;
+  send({ t: "talking", on: true });
+  beep(880, 90);
+  el.pttBtn.classList.add("tx");
+  el.pttLabel.textContent = "Sendet";
+  renderMembers();
+  levelLoop();
+}
+function stopTx() {
+  if (!state.transmitting) return;
+  state.transmitting = false;
+  if (state.localTrack) state.localTrack.enabled = false;
+  send({ t: "talking", on: false });
+  beep(440, 70);
+  el.pttBtn.classList.remove("tx");
+  el.pttLabel.textContent = "Sprechen";
+  el.levelBar.style.width = "0%";
+  if (state.raf) cancelAnimationFrame(state.raf);
+  state.raf = null;
+  renderMembers();
+}
+function toggleTx() {
+  state.transmitting ? stopTx() : startTx();
+}
+function levelLoop() {
+  if (!state.analyser) return;
+  const data = new Uint8Array(state.analyser.frequencyBinCount);
+  const tick = () => {
+    if (!state.transmitting) {
+      el.levelBar.style.width = "0%";
+      state.raf = null;
+      return;
+    }
+    state.analyser.getByteTimeDomainData(data);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = Math.abs(data[i] - 128);
+      if (v > peak) peak = v;
+    }
+    el.levelBar.style.width = Math.min(100, Math.round((peak / 90) * 100)) + "%";
+    state.raf = requestAnimationFrame(tick);
+  };
+  state.raf = requestAnimationFrame(tick);
+}
+
+// --- Verbinden / Trennen ----------------------------------------------------
+function showError(msg) {
+  el.connectError.textContent = msg;
+  el.connectError.classList.remove("hidden");
+}
+
+async function connect() {
+  el.connectError.classList.add("hidden");
+  const server = el.serverUrl.value.trim();
+  const token = el.token.value.trim();
+  if (!server || !token) {
+    showError("Bitte Server-Adresse und Token angeben.");
+    return;
+  }
+  const payload = decodeToken(token);
+  if (!payload || !payload.room) {
+    showError("Token ungültig oder nicht lesbar.");
+    return;
+  }
+  if (payload.exp && payload.exp * 1000 < Date.now()) {
+    showError("Token ist abgelaufen. Bitte ein neues erzeugen.");
+    return;
+  }
+
+  store.set("server", server);
+  store.set("token", token);
+  state.selfName = payload.name || "Du";
+
+  setStatus("connecting");
+  el.connectBtn.disabled = true;
+  el.connectBtn.textContent = "Verbinde…";
+
+  // Mikrofon
+  try {
+    state.localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    });
+  } catch (e) {
+    setStatus("error");
+    el.connectBtn.disabled = false;
+    el.connectBtn.textContent = "Einwählen";
+    showError(
+      e && e.name === "NotAllowedError"
+        ? "Mikrofonzugriff verweigert. Bitte im System/der App erlauben."
+        : "Mikrofon konnte nicht geöffnet werden: " + (e?.message || e),
+    );
+    return;
+  }
+  state.localTrack = state.localStream.getAudioTracks()[0] || null;
+  if (state.localTrack) state.localTrack.enabled = false;
+
+  try {
+    const ctx = audioCtx();
+    const src = ctx.createMediaStreamSource(state.localStream);
+    const an = ctx.createAnalyser();
+    an.fftSize = 512;
+    src.connect(an);
+    state.analyser = an;
+  } catch {
+    state.analyser = null;
+  }
+
+  // WebSocket
+  let ws;
+  try {
+    ws = new WebSocket(buildWsUrl(server, token));
+  } catch (e) {
+    teardown();
+    setStatus("error");
+    showError("Verbindung fehlgeschlagen: " + (e?.message || e));
+    return;
+  }
+  state.ws = ws;
+
+  ws.onmessage = (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    handleMessage(msg);
+  };
+  ws.onerror = () => {};
+  ws.onclose = () => {
+    if (!el.funkView.classList.contains("hidden") || el.connectBtn.disabled) {
+      // nur melden, wenn wir eine Sitzung hatten/aufbauten
+    }
+    disconnect(true);
+  };
+}
+
+function handleMessage(msg) {
+  switch (msg.t) {
+    case "welcome": {
+      state.selfId = String(msg.selfId);
+      state.members.clear();
+      for (const p of msg.peers || []) {
+        state.members.set(p.id, { name: p.name, rank: p.rank, talking: !!p.talking });
+        if (state.selfId > p.id) makeOffer(p.id);
+        else ensurePeer(p.id);
+      }
+      onConnected(msg.room);
+      break;
+    }
+    case "peer-join": {
+      const p = msg.peer;
+      state.members.set(p.id, { name: p.name, rank: p.rank, talking: !!p.talking });
+      if (state.selfId > p.id) makeOffer(p.id);
+      else ensurePeer(p.id);
+      renderMembers();
+      break;
+    }
+    case "peer-leave": {
+      closePeer(msg.id);
+      state.members.delete(msg.id);
+      renderMembers();
+      break;
+    }
+    case "talking": {
+      const m = state.members.get(msg.id);
+      if (m) {
+        m.talking = !!msg.on;
+        if (m.talking && !state.incomingMuted) beep(600, 50, 0.03);
+        renderMembers();
+      }
+      break;
+    }
+    case "signal":
+      onSignal(String(msg.from), msg.data || {});
+      break;
+  }
+}
+
+function onConnected() {
+  setStatus("online");
+  const payload = decodeToken(el.token.value.trim());
+  el.topChannel.textContent = payload?.room ? payload.room.split(":").slice(1).join(":") : "";
+  el.connectView.classList.add("hidden");
+  el.funkView.classList.remove("hidden");
+  el.connectBtn.disabled = false;
+  el.connectBtn.textContent = "Einwählen";
+  renderMembers();
+  updatePttHint();
+  beep(1200, 60);
+  // Globalen Hotkey registrieren.
+  registerGlobalPtt();
+}
+
+function teardown() {
+  if (state.raf) cancelAnimationFrame(state.raf);
+  state.raf = null;
+  state.transmitting = false;
+  if (state.ws) {
+    state.ws.onmessage = state.ws.onclose = state.ws.onerror = null;
+    try {
+      state.ws.close();
+    } catch {}
+    state.ws = null;
+  }
+  for (const id of Array.from(state.pcs.keys())) closePeer(id);
+  if (state.localStream) {
+    for (const t of state.localStream.getTracks()) t.stop();
+    state.localStream = null;
+  }
+  state.localTrack = null;
+  state.analyser = null;
+  state.selfId = null;
+  state.members.clear();
+}
+
+function disconnect(fromClose) {
+  teardown();
+  if (isTauri) invoke("clear_ptt_shortcut").catch(() => {});
+  setStatus("");
+  el.funkView.classList.add("hidden");
+  el.connectView.classList.remove("hidden");
+  el.connectBtn.disabled = false;
+  el.connectBtn.textContent = "Einwählen";
+  el.topChannel.textContent = "";
+  el.pttBtn.classList.remove("tx");
+  el.pttLabel.textContent = "Sprechen";
+  if (fromClose) showError("Verbindung getrennt.");
+}
+
+// --- Globaler Hotkey (Tauri) ------------------------------------------------
+async function registerGlobalPtt() {
+  if (!isTauri) return;
+  const acc = codeToAcceleratorSafe(state.pttKey);
+  try {
+    await invoke("set_ptt_shortcut", { accelerator: acc });
+  } catch (e) {
+    showGlobalHotkeyWarn(acc, e);
+  }
+}
+function codeToAcceleratorSafe(key) {
+  // pttKey ist bereits ein Accelerator (z. B. "F8"); zur Sicherheit normalisieren.
+  return key;
+}
+function showGlobalHotkeyWarn(acc, e) {
+  el.pttHint.textContent = `Globaler Hotkey „${acc}" konnte nicht gesetzt werden (${e}). Taste im Fenster funktioniert weiterhin.`;
+}
+
+function updatePttHint() {
+  const where = isTauri ? "systemweit (auch im Spiel)" : "nur im Fenster";
+  el.pttHint.textContent =
+    state.pttMode === "hold"
+      ? `Taste „${state.pttKey}" halten – ${where} – oder Button gedrückt halten.`
+      : `Taste „${state.pttKey}" oder Button: Senden an/aus – ${where}.`;
+  el.keyBtn.textContent = state.pttKey;
+}
+
+// --- PTT-Eingaben -----------------------------------------------------------
+function wirePttInputs() {
+  // Button
+  el.pttBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (el.funkView.classList.contains("hidden")) return;
+    state.pttMode === "hold" ? startTx() : toggleTx();
+  });
+  el.pttBtn.addEventListener("pointerup", (e) => {
+    e.preventDefault();
+    if (state.pttMode === "hold") stopTx();
+  });
+  el.pttBtn.addEventListener("pointerleave", () => {
+    if (state.pttMode === "hold" && state.transmitting) stopTx();
+  });
+
+  // Tauri: globaler Hotkey
+  if (isTauri) {
+    tauriListen("ptt-down", () => {
+      if (el.funkView.classList.contains("hidden")) return;
+      state.pttMode === "hold" ? startTx() : toggleTx();
+    });
+    tauriListen("ptt-up", () => {
+      if (state.pttMode === "hold") stopTx();
+    });
+  }
+
+  // Fallback (Browser ohne Tauri) + Tastenbelegung
+  window.addEventListener("keydown", (e) => {
+    if (state.capturing) {
+      e.preventDefault();
+      if (e.code === "Escape") {
+        setCapturing(false);
+        return;
+      }
+      const acc = codeToAccelerator(e.code);
+      if (!acc) {
+        el.pttHint.textContent = "Diese Taste wird nicht unterstützt. Bitte andere wählen.";
+        return;
+      }
+      state.pttKey = acc;
+      store.set("ptt-key", acc);
+      setCapturing(false);
+      updatePttHint();
+      if (!el.funkView.classList.contains("hidden")) registerGlobalPtt();
+      return;
+    }
+    if (isTauri) return; // im Client macht das der globale Hotkey
+    if (el.funkView.classList.contains("hidden")) return;
+    if (codeToAccelerator(e.code) !== state.pttKey) return;
+    if (e.repeat) {
+      e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    state.pttMode === "hold" ? startTx() : toggleTx();
+  });
+  window.addEventListener("keyup", (e) => {
+    if (isTauri || state.capturing) return;
+    if (el.funkView.classList.contains("hidden")) return;
+    if (codeToAccelerator(e.code) !== state.pttKey) return;
+    if (state.pttMode === "hold") stopTx();
+  });
+  window.addEventListener("blur", () => {
+    if (!isTauri && state.pttMode === "hold") stopTx();
+  });
+}
+
+function setCapturing(on) {
+  state.capturing = on;
+  el.keyBtn.classList.toggle("capturing", on);
+  el.keyBtn.textContent = on ? "Taste…" : state.pttKey;
+}
+
+// --- UI verdrahten ----------------------------------------------------------
+function init() {
+  // Werte laden
+  el.serverUrl.value = store.get("server", "wss://beta-leitra.duckdns.org");
+  el.token.value = store.get("token", "");
+  state.volume = Number(store.get("volume", "1"));
+  el.volume.value = String(state.volume);
+  el.keyBtn.textContent = state.pttKey;
+  for (const b of document.querySelectorAll(".seg-btn")) {
+    b.classList.toggle("active", b.dataset.mode === state.pttMode);
+  }
+
+  // Token-Vorschau
+  const preview = () => {
+    const p = decodeToken(el.token.value.trim());
+    if (p) {
+      const chan = p.room ? p.room.split(":").slice(1).join(":") : "?";
+      el.tokenInfo.textContent = `${p.name || "?"} · Kanal „${chan}"` + (p.exp ? ` · gültig bis ${new Date(p.exp * 1000).toLocaleTimeString("de-DE")}` : "");
+      el.tokenInfo.classList.remove("hidden");
+    } else {
+      el.tokenInfo.classList.add("hidden");
+    }
+  };
+  el.token.addEventListener("input", preview);
+  preview();
+
+  el.connectBtn.addEventListener("click", connect);
+  el.leaveBtn.addEventListener("click", () => disconnect(false));
+
+  el.keyBtn.addEventListener("click", () => setCapturing(!state.capturing));
+
+  for (const b of document.querySelectorAll(".seg-btn")) {
+    b.addEventListener("click", () => {
+      state.pttMode = b.dataset.mode;
+      store.set("ptt-mode", state.pttMode);
+      for (const x of document.querySelectorAll(".seg-btn")) x.classList.toggle("active", x === b);
+      if (state.pttMode === "toggle" && state.transmitting) stopTx();
+      updatePttHint();
+    });
+  }
+
+  el.volume.addEventListener("input", () => {
+    state.volume = Number(el.volume.value);
+    store.set("volume", String(state.volume));
+    applyVolume();
+  });
+  el.muteBtn.addEventListener("click", () => {
+    state.incomingMuted = !state.incomingMuted;
+    el.muteBtn.textContent = state.incomingMuted ? "🔇" : "🔊";
+    applyVolume();
+  });
+
+  wirePttInputs();
+}
+
+window.addEventListener("DOMContentLoaded", init);

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Rechte des Hauptfensters: Kernfunktionen inkl. Event-Listener.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
