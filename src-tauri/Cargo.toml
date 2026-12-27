@@ -1,6 +1,6 @@
 [package]
 name = "leitra-funk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Leitra Funk – Desktop-Client für den Fraktionsfunk"
 authors = ["Leitra"]
 edition = "2021"
@@ -10,7 +10,7 @@ rust-version = "1.77"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-global-shortcut = "2"
 
 [profile.release]

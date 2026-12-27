@@ -6,6 +6,27 @@
 // Protokoll identisch zum Dashboard (welcome / peer-join / peer-leave /
 // talking / signal). Es wird keine Logik dupliziert, nur dieselbe Verbindung.
 
+// Sichtbare Fehleranzeige: zeigt JS-/Laufzeitfehler direkt im Fenster an,
+// damit nichts still scheitert (eine WebView hat keine Konsole im Blick).
+function showFatal(msg) {
+  let bar = document.getElementById("fatal");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "fatal";
+    bar.style.cssText =
+      "position:fixed;left:0;right:0;bottom:0;z-index:9999;background:#ed4245;color:#fff;" +
+      "font:12px/1.4 monospace;padding:8px 10px;white-space:pre-wrap;max-height:40vh;overflow:auto";
+    (document.body || document.documentElement).appendChild(bar);
+  }
+  bar.textContent = "⚠ " + String(msg);
+}
+window.addEventListener("error", (e) =>
+  showFatal((e.error && e.error.stack) || e.message || e),
+);
+window.addEventListener("unhandledrejection", (e) =>
+  showFatal((e.reason && (e.reason.stack || e.reason.message)) || e.reason || "Promise-Fehler"),
+);
+
 const TAURI = window.__TAURI__;
 const invoke = TAURI?.core?.invoke;
 const tauriListen = TAURI?.event?.listen;
@@ -358,10 +379,17 @@ async function connect() {
 
   // Mikrofon
   try {
-    state.localStream = await navigator.mediaDevices.getUserMedia({
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Mikrofon-API nicht verfügbar in dieser Umgebung.");
+    }
+    const micPromise = navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
+    const timeout = new Promise((_, rej) =>
+      setTimeout(() => rej(new Error("Mikrofon-Anfrage hat zu lange gedauert (Timeout).")), 8000),
+    );
+    state.localStream = await Promise.race([micPromise, timeout]);
   } catch (e) {
     setStatus("error");
     el.connectBtn.disabled = false;

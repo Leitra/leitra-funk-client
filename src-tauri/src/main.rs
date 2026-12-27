@@ -32,6 +32,15 @@ fn clear_ptt_shortcut(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn main() {
+    // Windows/WebView2: Mikrofon-Berechtigung automatisch gewähren, damit
+    // getUserMedia nicht ohne sichtbaren Dialog hängen bleibt. (WebView2 hat
+    // keinen eigenen Berechtigungsdialog wie ein normaler Browser.)
+    #[cfg(target_os = "windows")]
+    std::env::set_var(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "--use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required",
+    );
+
     tauri::Builder::default()
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
