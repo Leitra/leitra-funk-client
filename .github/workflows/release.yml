@@ -1,0 +1,61 @@
+name: Build Windows Release
+
+# Baut die Windows-.exe auf einem Windows-Runner und haengt sie bei einem
+# Release automatisch als Artefakt an. Ausgeloest durch einen Versions-Tag
+# (z. B. v0.1.0) oder manuell.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust-Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust-Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Tauri-CLI installieren
+        run: cargo install tauri-cli --version "^2.0" --locked
+
+      - name: Windows-App bauen
+        run: cargo tauri build
+
+      - name: Artefakte sammeln
+        shell: bash
+        run: |
+          mkdir dist
+          cp "src-tauri/target/release/leitra-funk.exe" "dist/leitra-funk.exe" || true
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/ || true
+          ls -la dist
+
+      # Als normale Build-Artefakte (immer, auch ohne Release/Tag abrufbar
+      # ueber die Actions-Run-Seite – nur eingeloggt, da Repo privat).
+      - name: Artefakte hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: leitra-funk-windows
+          path: dist/*
+
+      # Bei einem Tag zusaetzlich an das Release anhaengen (Download nur
+      # eingeloggt ueber die Release-Seite bzw. `gh release download`).
+      - name: An Release anhaengen
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          draft: false
+          prerelease: false
+          generate_release_notes: true
