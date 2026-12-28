@@ -8,6 +8,17 @@
 
 // Sichtbare Fehleranzeige: zeigt JS-/Laufzeitfehler direkt im Fenster an,
 // damit nichts still scheitert (eine WebView hat keine Konsole im Blick).
+//
+// Alles ist in eine gekapselte Funktion (IIFE) gepackt und gegen doppeltes
+// Laden geschützt: Manche WebViews werten das Skript mehrfach aus – ohne
+// Kapselung führt das zu „Identifier already declared" und das ganze Skript
+// bricht ab (toter Button, keine Meldung).
+(function () {
+  if (window.__LEITRA_FUNK_LOADED__) {
+    return;
+  }
+  window.__LEITRA_FUNK_LOADED__ = true;
+
 function showFatal(msg) {
   let bar = document.getElementById("fatal");
   if (!bar) {
@@ -694,4 +705,9 @@ function init() {
   wirePttInputs();
 }
 
-window.addEventListener("DOMContentLoaded", init);
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", init);
+} else {
+  init();
+}
+})();
