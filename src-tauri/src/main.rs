@@ -12,6 +12,46 @@
 
 use tauri::Emitter;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_updater::UpdaterExt;
+
+/// Infos zu einem verfügbaren Update (für die WebView).
+#[derive(serde::Serialize)]
+struct UpdateMeta {
+    version: String,
+    current: String,
+    notes: String,
+}
+
+/// Prüft, ob ein Update bereitsteht. Gibt `None` zurück, wenn alles aktuell ist.
+#[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Result<Option<UpdateMeta>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(Some(UpdateMeta {
+            version: update.version.clone(),
+            current: update.current_version.clone(),
+            notes: update.body.clone().unwrap_or_default(),
+        })),
+        Ok(None) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Lädt das Update herunter, installiert es und startet die App neu.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Kein Update verfügbar.".to_string())?;
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
 
 /// Registriert (bzw. ersetzt) den globalen Push-to-Talk-Hotkey.
 /// `accelerator` ist ein Tauri-Accelerator wie "F8", "Space" oder "CmdOrCtrl+K".
@@ -42,6 +82,7 @@ fn main() {
     );
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -57,7 +98,9 @@ fn main() {
         )
         .invoke_handler(tauri::generate_handler![
             set_ptt_shortcut,
-            clear_ptt_shortcut
+            clear_ptt_shortcut,
+            check_for_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten der Tauri-Anwendung");

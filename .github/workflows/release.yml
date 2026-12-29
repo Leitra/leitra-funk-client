@@ -1,8 +1,8 @@
-name: Build Windows Release
+name: Build Release
 
-# Baut die Windows-.exe auf einem Windows-Runner und haengt sie bei einem
-# Release automatisch als Artefakt an. Ausgeloest durch einen Versions-Tag
-# (z. B. v0.1.0) oder manuell.
+# Baut die Desktop-App auf Windows UND macOS (universal) und haengt die
+# Installer + Updater-Artefakte (inkl. Signaturen) bei einem Release an.
+# Ausgeloest durch einen Versions-Tag (z. B. v0.3.0) oder manuell.
 on:
   push:
     tags:
@@ -13,14 +13,26 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            targetArg: ""
+            rustTargets: ""
+          - os: macos-latest
+            targetArg: "--target universal-apple-darwin"
+            rustTargets: "aarch64-apple-darwin,x86_64-apple-darwin"
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Rust-Toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rustTargets }}
 
       - name: Rust-Cache
         uses: Swatinem/rust-cache@v2
@@ -30,27 +42,34 @@ jobs:
       - name: Tauri-CLI installieren
         run: cargo install tauri-cli --version "^2.0" --locked
 
-      - name: Windows-App bauen
-        run: cargo tauri build
+      - name: App bauen (signiert fuer Auto-Update)
+        run: cargo tauri build ${{ matrix.targetArg }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Artefakte sammeln
         shell: bash
         run: |
           mkdir dist
-          cp "src-tauri/target/release/leitra-funk.exe" "dist/leitra-funk.exe" || true
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/ || true
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp src-tauri/target/release/leitra-funk.exe dist/ || true
+            cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/ || true
+            cp src-tauri/target/release/bundle/nsis/*-setup.exe.sig dist/ || true
+          else
+            B=src-tauri/target/universal-apple-darwin/release/bundle
+            cp "$B"/dmg/*.dmg dist/ || true
+            cp "$B"/macos/*.app.tar.gz dist/ || true
+            cp "$B"/macos/*.app.tar.gz.sig dist/ || true
+          fi
           ls -la dist
 
-      # Als normale Build-Artefakte (immer, auch ohne Release/Tag abrufbar
-      # ueber die Actions-Run-Seite – nur eingeloggt, da Repo privat).
       - name: Artefakte hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: leitra-funk-windows
+          name: leitra-funk-${{ matrix.os }}
           path: dist/*
 
-      # Bei einem Tag zusaetzlich an das Release anhaengen (Download nur
-      # eingeloggt ueber die Release-Seite bzw. `gh release download`).
       - name: An Release anhaengen
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2

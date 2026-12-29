@@ -120,6 +120,8 @@ const el = {
   memberList: $("memberList"),
   memberCount: $("memberCount"),
   leaveBtn: $("leaveBtn"),
+  updateBtn: $("updateBtn"),
+  updateLabel: $("updateLabel"),
 };
 
 // --- Hilfen -----------------------------------------------------------------
@@ -788,6 +790,45 @@ function setCapturing(on) {
   el.keyBtn.textContent = on ? "Taste…" : state.pttKey;
 }
 
+// --- Auto-Update (Discord-Stil: Symbol oben rechts) -------------------------
+// Prüft beim Start und danach regelmäßig, ob eine neuere Version bereitsteht.
+// Ein Klick lädt + installiert sie und startet die App automatisch neu.
+function wireUpdater() {
+  if (!isTauri || !el.updateBtn) return;
+  let available = false;
+
+  el.updateBtn.addEventListener("click", async () => {
+    if (!available || el.updateBtn.disabled) return;
+    el.updateBtn.disabled = true;
+    el.updateBtn.classList.add("spin");
+    el.updateLabel.textContent = "Lädt…";
+    try {
+      // Bei Erfolg startet die App automatisch neu (kehrt nicht zurück).
+      await invoke("install_update");
+    } catch (e) {
+      el.updateBtn.classList.remove("spin");
+      el.updateBtn.disabled = false;
+      el.updateLabel.textContent = "Update";
+      showFatal("Update fehlgeschlagen: " + (e?.message || e));
+    }
+  });
+
+  const check = async () => {
+    try {
+      const info = await invoke("check_for_update");
+      if (info && info.version) {
+        available = true;
+        el.updateLabel.textContent = "Update " + info.version;
+        el.updateBtn.classList.remove("hidden");
+      }
+    } catch {
+      // offline o. Ä. – still ignorieren, beim nächsten Durchlauf erneut.
+    }
+  };
+  check();
+  setInterval(check, 30 * 60 * 1000); // alle 30 Minuten erneut prüfen
+}
+
 // --- UI verdrahten ----------------------------------------------------------
 function init() {
   // Werte laden
@@ -828,6 +869,7 @@ function init() {
   });
 
   wirePttInputs();
+  wireUpdater();
 }
 
 if (document.readyState === "loading") {

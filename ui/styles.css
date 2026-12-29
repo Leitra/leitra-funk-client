@@ -166,3 +166,18 @@ html, body {
 .member .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .member .rank { font-size: 11px; color: var(--text-dim); }
 .member .talking { font-size: 11px; color: var(--accent); font-weight: 600; }
+
+/* Update-Button oben rechts (Discord-Stil: erscheint, wenn ein Update bereitsteht) */
+.update-btn {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 12px; font-weight: 600;
+}
+.update-btn:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.update-btn:disabled { opacity: .6; cursor: default; }
+.update-ico { display: inline-block; font-size: 13px; line-height: 1; }
+.update-btn.spin .update-ico { animation: upspin 1s linear infinite; }
+@keyframes upspin { to { transform: rotate(360deg); } }

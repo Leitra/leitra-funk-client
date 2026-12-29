@@ -135,9 +135,45 @@ Standard-Server: `wss://beta-leitra.duckdns.org`.
   Rechtsklick → „Untersuchen". Zusätzlich zeigt `showFatal()` Fehler als rote
   Leiste unten im Fenster.
 
+## Auto-Update (ab v0.3.0, Discord-Stil)
+
+- **Tauri-Updater-Plugin** (`tauri-plugin-updater`). Signaturschlüssel (minisign):
+  Pubkey steht in `tauri.conf.json` (`plugins.updater.pubkey`), der Private Key
+  + Passwort liegen **nur** als GitHub-Actions-Secrets `TAURI_SIGNING_PRIVATE_KEY`
+  / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (auf dem VPS gesichert unter
+  `/root/.leitra-funk-updater.key` + `.pw`). `bundle.createUpdaterArtifacts: true`.
+- **Update-Feed liegt auf dem eigenen Server** (nicht GitHub, da Repo privat):
+  Endpoint `https://getleitra.de/funk/updates/latest.json`, ausgeliefert statisch
+  aus `/var/www/getleitra/funk/updates/` (Apache, no-cache). Die Installer dort
+  sind öffentlich erreichbar (nur über die exakte URL, nirgends verlinkt).
+- **Veröffentlichen nach jedem Release** (auf dem VPS, `gh` eingeloggt):
+  `bash scripts/publish-update.sh vX.Y.Z` – lädt die signierten Artefakte aus
+  dem GitHub-Release, kopiert sie in den Web-Ordner und schreibt `latest.json`.
+  **Muss nach jedem Release laufen**, sonst sieht die App kein Update.
+- **UI:** `check_for_update` / `install_update` sind Rust-Commands (nutzen
+  `UpdaterExt`, keine JS-Plugin-Bindings nötig). `ui/main.js` `wireUpdater()`
+  prüft beim Start + alle 30 Min; bei Treffer erscheint der Button **oben rechts**
+  (`#updateBtn`). Klick → `install_update` → Download + Installation + `app.restart()`.
+- **Wichtig:** Auto-Update greift erst **ab einer installierten v0.3.0** (ältere
+  Versionen kennen den Updater noch nicht). v0.3.0 muss also einmalig manuell
+  installiert werden; danach aktualisiert sich alles von selbst.
+
+## macOS-Build (ab v0.3.0)
+
+- CI baut per Matrix auf `windows-latest` **und** `macos-latest`
+  (`--target universal-apple-darwin`, Intel + Apple Silicon in einem Bundle).
+  `bundle.targets: ["nsis","app","dmg"]` (je Plattform greift, was passt).
+  macOS-Icon `src-tauri/icons/icon.icns` (aus `source.png` via `png2icns`).
+- **Nicht Apple-notarisiert** (kein Developer-Zertifikat): beim ERSTEN Öffnen
+  Gatekeeper-Warnung → Rechtsklick auf die App → „Öffnen". Auto-Update läuft
+  danach normal (Updater-Signatur ≠ Apple-Notarisierung).
+
 ## Versionsstand / Historie
 
-- **v0.2.1 = aktueller Release**: pro Fraktion eigener **Funk-Server-Link**
+- **v0.3.0 = aktueller Release**: **Auto-Update** (Updater-Plugin, Feed auf
+  getleitra.de, Update-Button oben rechts, Neustart automatisch) + **macOS-Build**
+  (universal). Siehe Abschnitte oben.
+- v0.2.1: pro Fraktion eigener **Funk-Server-Link**
   (`https://<host>/funk/<teamId>`) als Servereingabe; Client liest Origin +
   Team-ID aus dem Link (`parseServer`) und sendet die Team-ID an `/api/funk/join`
   (Backend prüft, dass das Passwort zur Fraktion passt). Fenster etwas breiter

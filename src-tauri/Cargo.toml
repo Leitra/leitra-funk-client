@@ -1,6 +1,6 @@
 [package]
 name = "leitra-funk"
-version = "0.2.1"
+version = "0.3.0"
 description = "Leitra Funk – Desktop-Client für den Fraktionsfunk"
 authors = ["Leitra"]
 edition = "2021"
@@ -12,6 +12,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
 
 [profile.release]
 # Schlank & ressourcensparend: kleine, optimierte Binary.
