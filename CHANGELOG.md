@@ -4,6 +4,15 @@ Alle nennenswerten Änderungen am **Leitra Funk** Desktop-Client.
 Format orientiert an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/);
 Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [0.3.5] – 2026-12-29
+### Behoben
+- **Stimme war nicht hörbar (nur der Piep-Ton):** In der WebView gab das
+  `<audio>`-Element den Remote-Stream nicht wieder, während der WebAudio-Pfad
+  (Piep) funktionierte. Der eingehende Funk läuft jetzt **über WebAudio**
+  (MediaStream → Gain → Ausgabe); ein stummes `<audio>`-Element hält nur noch die
+  Empfangspipeline am Laufen. Lautstärke/Stummschaltung wirken auf den Gain-Node.
+- Gleiche Korrektur im Web-Dashboard-Funk.
+
 ## [0.3.4] – 2026-12-29
 ### Behoben
 - **Sprachübertragung (man hörte die Gegenseite nicht):** Zwei Ursachen beseitigt.
