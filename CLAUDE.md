@@ -137,7 +137,12 @@ Standard-Server: `wss://beta-leitra.duckdns.org`.
 
 ## Versionsstand / Historie
 
-- **v0.2.0 = aktueller Release**: Passwort-Einwahl (Server + Fraktions-Funk-
+- **v0.2.1 = aktueller Release**: pro Fraktion eigener **Funk-Server-Link**
+  (`https://<host>/funk/<teamId>`) als Servereingabe; Client liest Origin +
+  Team-ID aus dem Link (`parseServer`) und sendet die Team-ID an `/api/funk/join`
+  (Backend prüft, dass das Passwort zur Fraktion passt). Fenster etwas breiter
+  (540 px) + Inhalt zentriert (max-width 640) für mehr Dashboard-Look.
+- v0.2.0: Passwort-Einwahl (Server + Fraktions-Funk-
   Passwort + Name) statt Token-Kopieren; Kanäle kommen dynamisch aus dem
   Backend (`/api/funk/join`) und sind im Dashboard frei anlegbar. Login-Felder
   (Server/Passwort/Name) werden in `localStorage` vorausgefüllt.

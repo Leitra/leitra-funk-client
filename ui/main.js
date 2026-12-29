@@ -153,14 +153,21 @@ function buildWsUrl(server, token, channel) {
   return url;
 }
 
-// Macht aus der Servereingabe (Host, http(s):// oder ws(s)://) eine HTTP-Basis
-// für den Join-Aufruf (…/api/funk/join).
-function toHttpBase(server) {
-  let s = (server || "").trim().replace(/\/+$/, "");
+// Zerlegt die Servereingabe (Fraktions-Funk-Link, Host oder ws(s)://-URL) in die
+// HTTP-Basis (…/api/funk/join) und – falls im Link enthalten – die Fraktions-ID
+// aus dem Pfad `/funk/<teamId>`. Jede Fraktion hat ihren eigenen Link.
+function parseServer(input) {
+  let s = (input || "").trim();
   if (s.startsWith("wss://")) s = "https://" + s.slice(6);
   else if (s.startsWith("ws://")) s = "http://" + s.slice(5);
-  else if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://" + s;
-  return s;
+  else if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+  try {
+    const u = new URL(s);
+    const m = u.pathname.match(/\/funk\/([A-Za-z0-9_-]+)/);
+    return { apiBase: u.origin, team: m ? m[1] : "" };
+  } catch {
+    return { apiBase: s.replace(/\/+$/, ""), team: "" };
+  }
 }
 
 function setStatus(kind) {
@@ -404,12 +411,20 @@ async function connect() {
   };
 
   // 1) Einwählen: Funk-Passwort -> Fraktion, Kanäle + Signaling-Token.
+  const { apiBase, team } = parseServer(server);
+  if (!apiBase) {
+    setStatus("error");
+    el.connectBtn.disabled = false;
+    el.connectBtn.textContent = "Einwählen";
+    showError("Bitte einen gültigen Funk-Server-Link eingeben.");
+    return;
+  }
   let data;
   try {
-    const res = await fetch(toHttpBase(server) + "/api/funk/join", {
+    const res = await fetch(apiBase + "/api/funk/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password, name }),
+      body: JSON.stringify({ password, name, team }),
     });
     data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok) {
@@ -776,7 +791,7 @@ function setCapturing(on) {
 // --- UI verdrahten ----------------------------------------------------------
 function init() {
   // Werte laden
-  el.serverUrl.value = store.get("server", "beta.getleitra.de");
+  el.serverUrl.value = store.get("server", "");
   el.funkPassword.value = store.get("password", "");
   el.displayName.value = store.get("name", "");
   state.volume = Number(store.get("volume", "1"));
