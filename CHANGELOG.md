@@ -1,0 +1,57 @@
+# Changelog
+
+Alle nennenswerten Änderungen am **Leitra Funk** Desktop-Client.
+Format orientiert an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/);
+Versionen folgen [SemVer](https://semver.org/lang/de/).
+
+## [0.3.3] – 2026-12-29
+### Hinzugefügt
+- Neues **Leitra-App-Icon** (Fenster, Installer, Dock/Taskbar).
+### Behoben
+- **macOS:** Mikrofon war nicht nutzbar („Mikrofon-API nicht verfügbar"). Ursache
+  war das fehlende Mikrofon-Entitlement (`com.apple.security.device.audio-input`)
+  samt Verwendungszweck – ohne das blendet macOS die Mikrofon-API aus. Beides ergänzt.
+
+## [0.3.1] – 2026-12-29
+### Hinzugefügt
+- **Automatisches Update (Discord-Stil):** Steht eine neue Version bereit,
+  erscheint oben rechts ein Update-Symbol. Ein Klick lädt, installiert und startet
+  die App neu – kein manuelles Neu-Herunterladen mehr.
+- **macOS-Build** (universal: Intel + Apple Silicon).
+### Behoben
+- macOS-Build brach in `tauri::generate_context!` ab (`serde_json`-Dependency ergänzt).
+### Hinweis
+- Auto-Update greift erst ab einer installierten **0.3.1+**; diese Version muss
+  einmalig manuell installiert werden.
+
+## [0.2.1] – 2026-12-28
+### Hinzugefügt
+- **Eigener Funk-Server-Link je Fraktion** (`…/funk/<teamId>`) als Servereingabe;
+  das Backend prüft, dass das Passwort zur Fraktion passt.
+- Fenster etwas breiter (540 px), Inhalt zentriert – mehr Dashboard-Charakter.
+
+## [0.2.0] – 2026-12-28
+### Geändert
+- **Einwahl per Funk-Passwort** (Server + Funk-Passwort + Name) statt Token-Kopieren.
+- **Funkkanäle** kommen dynamisch aus dem Backend und sind im Dashboard frei anlegbar.
+- Login-Felder werden lokal vorausgefüllt (Sitzung bleibt bestehen).
+
+## [0.1.3] – 2026-12-28
+### Hinzugefügt
+- Eigener **TURN-Server** (Sprache zuverlässig über verschiedene Netze/NAT hinweg).
+- Fraktionsweites Token mit **Kanalwechsel** im Client; Token-Karte im Dashboard.
+
+## [0.1.2] – 2026-12-28
+### Behoben
+- Toter „Einwählen"-Button: Die WebView wertete das Skript doppelt aus
+  (`Identifier 'isTauri' has already been declared`). Per IIFE-Guard gekapselt.
+
+## [0.1.1] – 2026-12-28
+### Hinzugefügt / Behoben
+- WebView2-Mikrofon wird unter Windows automatisch gewährt.
+- `getUserMedia`-Timeout (8 s), sichtbare Fehlerleiste, Entwickler-Tools (F12).
+
+## [0.1.0] – 2026-12-27
+### Hinzugefügt
+- Erstversion: WebRTC-Mesh-Funk, globaler Push-to-Talk-Hotkey (auch im Spiel),
+  Kanäle, Lautstärke/Empfang, Windows-Build via GitHub Actions.
