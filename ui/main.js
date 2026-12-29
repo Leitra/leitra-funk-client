@@ -43,6 +43,8 @@ const invoke = TAURI?.core?.invoke;
 const tauriListen = TAURI?.event?.listen;
 const isTauri = Boolean(invoke && tauriListen);
 
+// Standard-ICE (nur STUN). Die vollständige Liste inkl. TURN-Server kommt aus
+// dem Token (payload.ice) – so steht kein TURN-Zugangsdatum im Client-Code.
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
@@ -77,6 +79,13 @@ const state = {
   localTrack: null,
   selfId: null,
   selfName: "Du",
+  server: "", // WS-Basis (wss://…), kommt aus der Join-Antwort
+  token: "",
+  channel: "", // gewählte Kanal-ID
+  channels: [], // [{ id, name }] – aus der Join-Antwort
+  teamName: "",
+  teamToken: true, // Join-Token erlaubt Kanalwechsel (scope "team")
+  iceServers: ICE_SERVERS, // wird beim Verbinden aus dem Token übernommen
   transmitting: false,
   pttMode: store.get("ptt-mode", "hold"),
   pttKey: store.get("ptt-key", "F8"),
@@ -93,11 +102,12 @@ const $ = (id) => document.getElementById(id);
 const el = {
   statusDot: $("statusDot"),
   topChannel: $("topChannel"),
+  channelBar: $("channelBar"),
   connectView: $("connectView"),
   funkView: $("funkView"),
   serverUrl: $("serverUrl"),
-  token: $("token"),
-  tokenInfo: $("tokenInfo"),
+  funkPassword: $("funkPassword"),
+  displayName: $("displayName"),
   connectError: $("connectError"),
   connectBtn: $("connectBtn"),
   pttBtn: $("pttBtn"),
@@ -132,13 +142,25 @@ function decodeToken(token) {
   }
 }
 
-function buildWsUrl(server, token) {
+function buildWsUrl(server, token, channel) {
   let s = (server || "").trim().replace(/\/+$/, "");
   if (s.startsWith("http://")) s = "ws://" + s.slice(7);
   else if (s.startsWith("https://")) s = "wss://" + s.slice(8);
   else if (!s.startsWith("ws://") && !s.startsWith("wss://")) s = "wss://" + s;
   if (!/\/funk-ws$/.test(s)) s += "/funk-ws";
-  return `${s}?token=${encodeURIComponent(token)}`;
+  let url = `${s}?token=${encodeURIComponent(token)}`;
+  if (channel) url += `&channel=${encodeURIComponent(channel)}`;
+  return url;
+}
+
+// Macht aus der Servereingabe (Host, http(s):// oder ws(s)://) eine HTTP-Basis
+// für den Join-Aufruf (…/api/funk/join).
+function toHttpBase(server) {
+  let s = (server || "").trim().replace(/\/+$/, "");
+  if (s.startsWith("wss://")) s = "https://" + s.slice(6);
+  else if (s.startsWith("ws://")) s = "http://" + s.slice(5);
+  else if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://" + s;
+  return s;
 }
 
 function setStatus(kind) {
@@ -241,7 +263,7 @@ function closePeer(peerId) {
 function ensurePeer(peerId) {
   let pc = state.pcs.get(peerId);
   if (pc) return pc;
-  pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  pc = new RTCPeerConnection({ iceServers: state.iceServers });
   state.pcs.set(peerId, pc);
   if (state.localStream) {
     for (const t of state.localStream.getTracks()) pc.addTrack(t, state.localStream);
@@ -365,28 +387,64 @@ function showError(msg) {
 async function connect() {
   el.connectError.classList.add("hidden");
   const server = el.serverUrl.value.trim();
-  const token = el.token.value.trim();
-  if (!server || !token) {
-    showError("Bitte Server-Adresse und Token angeben.");
+  const password = el.funkPassword.value.trim();
+  const name = el.displayName.value.trim();
+  if (!server || !password) {
+    showError("Bitte Server und Funk-Passwort angeben.");
     return;
   }
-  const payload = decodeToken(token);
-  if (!payload || !payload.room) {
-    showError("Token ungültig oder nicht lesbar.");
-    return;
-  }
-  if (payload.exp && payload.exp * 1000 < Date.now()) {
-    showError("Token ist abgelaufen. Bitte ein neues erzeugen.");
-    return;
-  }
-
-  store.set("server", server);
-  store.set("token", token);
-  state.selfName = payload.name || "Du";
 
   setStatus("connecting");
   el.connectBtn.disabled = true;
   el.connectBtn.textContent = "Verbinde…";
+
+  const resetBtn = () => {
+    el.connectBtn.disabled = false;
+    el.connectBtn.textContent = "Einwählen";
+  };
+
+  // 1) Einwählen: Funk-Passwort -> Fraktion, Kanäle + Signaling-Token.
+  let data;
+  try {
+    const res = await fetch(toHttpBase(server) + "/api/funk/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, name }),
+    });
+    data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.error) || `Einwahl fehlgeschlagen (HTTP ${res.status}).`);
+    }
+  } catch (e) {
+    setStatus("error");
+    resetBtn();
+    showError("Einwahl fehlgeschlagen: " + (e?.message || e));
+    return;
+  }
+
+  // Zustand + Persistenz
+  store.set("server", server);
+  store.set("password", password);
+  store.set("name", name);
+  state.server = data.wsUrl || server; // WS-Basis (buildWsUrl wandelt Schema um)
+  state.token = data.token;
+  state.selfName = name || "Du";
+  state.teamName = (data.team && data.team.name) || "";
+  state.channels = Array.isArray(data.channels) ? data.channels : [];
+  state.iceServers =
+    Array.isArray(data.iceServers) && data.iceServers.length ? data.iceServers : ICE_SERVERS;
+  state.teamToken = true;
+
+  const saved = store.get("channel", "");
+  state.channel = state.channels.some((c) => c.id === saved)
+    ? saved
+    : (state.channels[0] && state.channels[0].id) || "";
+  if (!state.channel) {
+    setStatus("error");
+    resetBtn();
+    showError("Diese Fraktion hat noch keine Funkkanäle.");
+    return;
+  }
 
   // Mikrofon
   try {
@@ -426,18 +484,26 @@ async function connect() {
     state.analyser = null;
   }
 
-  // WebSocket
+  openSocket();
+}
+
+// Öffnet die WebSocket-Verbindung (für den aktuell gewählten Kanal). Wird auch
+// beim Kanalwechsel erneut aufgerufen – das Mikrofon bleibt dabei erhalten.
+function openSocket() {
   let ws;
   try {
-    ws = new WebSocket(buildWsUrl(server, token));
+    ws = new WebSocket(
+      buildWsUrl(state.server, state.token, state.teamToken ? state.channel : null),
+    );
   } catch (e) {
     teardown();
     setStatus("error");
+    el.connectBtn.disabled = false;
+    el.connectBtn.textContent = "Einwählen";
     showError("Verbindung fehlgeschlagen: " + (e?.message || e));
     return;
   }
   state.ws = ws;
-
   ws.onmessage = (ev) => {
     let msg;
     try {
@@ -449,11 +515,64 @@ async function connect() {
   };
   ws.onerror = () => {};
   ws.onclose = () => {
-    if (!el.funkView.classList.contains("hidden") || el.connectBtn.disabled) {
-      // nur melden, wenn wir eine Sitzung hatten/aufbauten
-    }
     disconnect(true);
   };
+}
+
+// Schließt nur Netz (WS + Peers), Mikrofon/Analyser bleiben – für Kanalwechsel.
+function closeNet() {
+  if (state.raf) {
+    cancelAnimationFrame(state.raf);
+    state.raf = null;
+  }
+  if (state.ws) {
+    state.ws.onmessage = state.ws.onclose = state.ws.onerror = null;
+    try {
+      state.ws.close();
+    } catch {}
+    state.ws = null;
+  }
+  for (const id of Array.from(state.pcs.keys())) closePeer(id);
+  state.selfId = null;
+  state.members.clear();
+}
+
+function switchChannel(ch) {
+  if (!state.teamToken || ch === state.channel) return;
+  if (!state.channels.some((c) => c.id === ch)) return;
+  if (state.transmitting) stopTx();
+  state.channel = ch;
+  store.set("channel", ch);
+  closeNet();
+  renderChannels();
+  updateTopChannel();
+  renderMembers();
+  setStatus("connecting");
+  openSocket();
+}
+
+function updateTopChannel() {
+  const c = state.channels.find((x) => x.id === state.channel);
+  const chan = c ? c.name : state.channel;
+  el.topChannel.textContent = state.teamName ? `${state.teamName} · ${chan}` : chan;
+}
+
+function renderChannels() {
+  if (!el.channelBar) return;
+  if (!state.teamToken || state.channels.length === 0) {
+    el.channelBar.classList.add("hidden");
+    return;
+  }
+  el.channelBar.classList.remove("hidden");
+  el.channelBar.innerHTML = state.channels
+    .map(
+      (c) =>
+        `<button class="chan-btn${c.id === state.channel ? " active" : ""}" data-ch="${esc(c.id)}">${esc(c.name)}</button>`,
+    )
+    .join("");
+  for (const b of el.channelBar.querySelectorAll(".chan-btn")) {
+    b.addEventListener("click", () => switchChannel(b.dataset.ch));
+  }
 }
 
 function handleMessage(msg) {
@@ -500,8 +619,8 @@ function handleMessage(msg) {
 
 function onConnected() {
   setStatus("online");
-  const payload = decodeToken(el.token.value.trim());
-  el.topChannel.textContent = payload?.room ? payload.room.split(":").slice(1).join(":") : "";
+  updateTopChannel();
+  renderChannels();
   el.connectView.classList.add("hidden");
   el.funkView.classList.remove("hidden");
   el.connectBtn.disabled = false;
@@ -544,6 +663,10 @@ function disconnect(fromClose) {
   el.connectBtn.disabled = false;
   el.connectBtn.textContent = "Einwählen";
   el.topChannel.textContent = "";
+  if (el.channelBar) {
+    el.channelBar.classList.add("hidden");
+    el.channelBar.innerHTML = "";
+  }
   el.pttBtn.classList.remove("tx");
   el.pttLabel.textContent = "Sprechen";
   if (fromClose) showError("Verbindung getrennt.");
@@ -653,28 +776,15 @@ function setCapturing(on) {
 // --- UI verdrahten ----------------------------------------------------------
 function init() {
   // Werte laden
-  el.serverUrl.value = store.get("server", "wss://beta-leitra.duckdns.org");
-  el.token.value = store.get("token", "");
+  el.serverUrl.value = store.get("server", "beta.getleitra.de");
+  el.funkPassword.value = store.get("password", "");
+  el.displayName.value = store.get("name", "");
   state.volume = Number(store.get("volume", "1"));
   el.volume.value = String(state.volume);
   el.keyBtn.textContent = state.pttKey;
   for (const b of document.querySelectorAll(".seg-btn")) {
     b.classList.toggle("active", b.dataset.mode === state.pttMode);
   }
-
-  // Token-Vorschau
-  const preview = () => {
-    const p = decodeToken(el.token.value.trim());
-    if (p) {
-      const chan = p.room ? p.room.split(":").slice(1).join(":") : "?";
-      el.tokenInfo.textContent = `${p.name || "?"} · Kanal „${chan}"` + (p.exp ? ` · gültig bis ${new Date(p.exp * 1000).toLocaleTimeString("de-DE")}` : "");
-      el.tokenInfo.classList.remove("hidden");
-    } else {
-      el.tokenInfo.classList.add("hidden");
-    }
-  };
-  el.token.addEventListener("input", preview);
-  preview();
 
   el.connectBtn.addEventListener("click", connect);
   el.leaveBtn.addEventListener("click", () => disconnect(false));

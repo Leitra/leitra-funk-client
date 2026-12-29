@@ -96,6 +96,16 @@ html, body {
 }
 .btn-ghost:hover { color: var(--text); border-color: var(--danger); }
 
+/* Kanalwahl */
+.channel-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.chan-btn {
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer;
+  transition: all .12s;
+}
+.chan-btn:hover { color: var(--text); border-color: var(--accent); }
+.chan-btn.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
 /* Push-to-Talk */
 .ptt-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 8px 0 4px; }
 .ptt {

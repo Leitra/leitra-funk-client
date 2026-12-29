@@ -21,21 +21,26 @@
       <section id="connectView" class="view">
         <h1 class="h1">Einwählen</h1>
         <p class="muted">
-          Verbinde dich mit dem Leitra-Funk deiner Fraktion. Du brauchst die
-          Server-Adresse und ein Funk-Token (siehe README).
+          Server und Funk-Passwort deiner Fraktion eingeben. Das Passwort steht
+          im Leitra-Dashboard unter „Leitstelle“. Danach werden eure Funkkanäle
+          geladen – kein Login nötig.
         </p>
 
         <label class="field">
           <span>Server</span>
-          <input id="serverUrl" type="text" placeholder="wss://beta-leitra.duckdns.org" />
+          <input id="serverUrl" type="text" placeholder="beta.getleitra.de" />
         </label>
 
         <label class="field">
-          <span>Funk-Token</span>
-          <textarea id="token" rows="3" placeholder="Token hier einfügen…"></textarea>
+          <span>Funk-Passwort</span>
+          <input id="funkPassword" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="z. B. AB12CD34EF" />
         </label>
 
-        <div id="tokenInfo" class="token-info hidden"></div>
+        <label class="field">
+          <span>Dein Name (im Funk sichtbar)</span>
+          <input id="displayName" type="text" maxlength="40" placeholder="z. B. Streife 1" />
+        </label>
+
         <div id="connectError" class="error hidden"></div>
 
         <button id="connectBtn" class="btn btn-accent">Einwählen</button>
@@ -43,6 +48,9 @@
 
       <!-- Funk-Ansicht -->
       <section id="funkView" class="view hidden">
+        <!-- Kanalwahl (nur bei fraktionsweitem Token) -->
+        <div id="channelBar" class="channel-bar hidden"></div>
+
         <!-- Push-to-Talk -->
         <div class="ptt-wrap">
           <button id="pttBtn" class="ptt" title="Sprechen">

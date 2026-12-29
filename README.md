@@ -21,27 +21,22 @@ Die WebView übernimmt WebRTC/`getUserMedia` (identisch zum Dashboard). Der
 globale Hotkey wird in Rust registriert und als Event (`ptt-down`/`ptt-up`) an
 die WebView gemeldet, die dann sendet bzw. aufhört.
 
-## Einwählen (Token)
+## Einwählen (Funk-Passwort)
 
-Das Dashboard holt sein Funk-Token über eine interne Server-Action (an die
-Discord-Session gebunden). Da am Dashboard **nichts** geändert wird, gibt der
-Desktop-Client das Token manuell ein. Als VPS-Admin erzeugst du ein Token mit
-dem beiliegenden Skript **auf dem Server** (es braucht das Backend-Geheimnis):
+Kein Login und kein Token-Kopieren nötig. Jede Fraktion hat ein **geteiltes
+Funk-Passwort**, das im Leitra-Dashboard unter **Leitstelle** steht. Im Client:
 
-```bash
-# auf dem VPS, im Verzeichnis des Web-Projekts (für AUTH_SECRET):
-AUTH_SECRET="$(grep -E '^AUTH_SECRET=' /home/Leitra/deploy/.env.production | cut -d= -f2- | tr -d '"')" \
-  node scripts/mint-token.mjs --team <TEAM_ID> --channel haupt --name "Dein Name" --ttl 3600
-```
+1. **Server** eingeben, z. B. `beta.getleitra.de`
+2. **Funk-Passwort** der Fraktion eingeben
+3. **Name** wählen (im Funk sichtbar) → **Einwählen**
 
-Kanäle: `haupt`, `einsatz-1`, `einsatz-2`, `fuehrung`.
-Das ausgegebene Token in den Client einfügen, Server z. B.
-`wss://beta-leitra.duckdns.org`, dann **Einwählen**.
+Der Client ruft damit `POST https://<server>/api/funk/join` auf, bekommt die
+Fraktion samt **Funkkanälen** und ein kurzlebiges Signaling-Token zurück und
+verbindet sich. Kanäle lassen sich oben direkt umschalten; die Kanalliste wird
+im Dashboard (Leitstelle) frei verwaltet.
 
-> Token sind standardmäßig 1 Stunde gültig. Für echten Mehrbenutzer-Betrieb
-> wäre der saubere nächste Schritt ein kleiner Token-Endpunkt im Backend
-> (Login im Client) – das würde aber das Web-Projekt erweitern und ist hier
-> bewusst außen vor.
+> Server, Passwort und Name werden lokal gespeichert und beim nächsten Start
+> vorausgefüllt. Das Signaling-Token wird bei jeder Einwahl frisch geholt.
 
 ## Entwicklung
 

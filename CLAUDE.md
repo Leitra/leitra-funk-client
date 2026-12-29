@@ -35,7 +35,17 @@ Web-Projekt (`/home/Leitra`) und spricht nur dessen bestehendes Backend an.
     `peer-join{peer}`, `peer-leave{id}`, `talking{id,on}`, `signal{from,data}`;
     Client→Server `signal{to,data}`, `talking{on}`, `ping`.
   - Offerer-Regel: wer die **größere** Peer-ID hat, sendet das Offer.
-  - ICE: öffentliche STUN-Server (Google) fest verdrahtet.
+  - ICE: STUN (Google) **+ eigener TURN-Server** auf dem VPS (coturn), damit
+    sich Leute an verschiedenen Orten zuverlässig hören (NAT-Relay).
+- **TURN-Server (coturn, auf dem VPS):** Dienst `coturn` (systemd),
+  `/etc/turnserver.conf`, lauscht auf `217.160.44.189:3478` (UDP+TCP),
+  `realm=beta-leitra.duckdns.org`, Long-term-Credential **user `funk`**,
+  Passwort in `/root/.funk-turn-password`. Relay-Ports 49160–49200.
+  **Zugangsdaten-Verteilung:** Das Passwort steht NUR in `.env.production`
+  (`FUNK_ICE_SERVERS`, serverseitig). Das Dashboard legt die komplette ICE-Liste
+  (STUN+TURN) ins **signierte Token** (`payload.ice`); der Client liest sie von
+  dort. So liegt **kein TURN-Credential im Client-Code/Repo/Exe**. `ui/main.js`
+  hat nur STUN als Fallback (`ICE_SERVERS`), nutzt sonst `payload.ice`.
 - **Rust (`src-tauri/src/main.rs`)** liefert den eigentlichen Mehrwert:
   **globaler PTT-Hotkey** (`tauri-plugin-global-shortcut`), wirkt auch wenn das
   Fenster nicht im Fokus ist (Ingame). Handler emittiert Events `ptt-down` /
@@ -47,11 +57,35 @@ Web-Projekt (`/home/Leitra`) und spricht nur dessen bestehendes Backend an.
 
 ## Einwählen / Token
 
-Der Client gibt **Server + Token manuell** ein (kein Login im Client). Token-
-Format = exakt `lib/funk/funkToken.ts` des Web-Projekts:
-`base64url(JSON{uid,name,rank,room,exp}).base64url(HMAC-SHA256(body, SECRET))`,
-`room = "<teamId>:<channelId>"`, Kanäle `haupt|einsatz-1|einsatz-2|fuehrung`,
-Default 1 h gültig. Secret = `FUNK_SIGNALING_SECRET` oder `AUTH_SECRET`.
+**Ab v0.2.0: Passwort-Einwahl statt Token-Kopieren.** Der Client gibt **Server
++ Funk-Passwort + Name** ein. Er ruft `POST https://<server>/api/funk/join`
+(`app/api/funk/join/route.ts`, CORS offen) auf; der Endpoint findet die Fraktion
+zum geteilten `Team.funkPassword`, legt ein **fraktionsweites** Signaling-Token
+(`scope:"team"`) an und gibt `{team, channels:[{id,name}], token, wsUrl,
+iceServers}` zurück. Der Client zeigt die Kanäle und verbindet (Kanalwechsel via
+`?channel=<id>`). **Kanäle sind frei im Dashboard verwaltbar** (DB-Modell
+`FunkChannel`, Service `lib/funk/funkChannelService.ts`, Actions
+`lib/funk/funkSettingsActions.ts`); keine festen Kanäle mehr. Das Funk-Passwort
++ die Kanalverwaltung stehen in `components/funk/funkClientAccess.tsx` auf der
+Leitstellen-Seite (Verwaltung nur mit `TEAM_SETTINGS`).
+
+Das intern erzeugte Signaling-Token hat weiterhin das Format aus
+`lib/funk/funkToken.ts` des Web-Projekts:
+`base64url(JSON{uid,name,rank,room,exp[,team,scope]}).base64url(HMAC-SHA256(body, SECRET))`,
+`room = "<teamId>:<channelId>"`, Kanäle `haupt|einsatz-1|einsatz-2|fuehrung`.
+Secret = `FUNK_SIGNALING_SECRET` oder `AUTH_SECRET`.
+
+**Token auf der Leitstellen-Seite:** Das Dashboard (`.../leitstelle`) zeigt eine
+Karte „Funk-Zugang für die Client-App" (`components/funk/funkClientAccess.tsx`)
+mit Server, Kanälen und einem **fraktionsweiten Token** (`scope:"team"`,
+`team:<teamId>`, 7 Tage gültig, serverseitig in `page.tsx` via `signFunkToken`
+erzeugt). Zum Kopieren in den Client.
+
+**Kanalwechsel:** Bei einem Team-Token (`scope:"team"`) wählt der Client den
+Kanal und hängt ihn als `?channel=<id>` an die WS-URL. Der Signaling-Server
+baut dann `room = "<team>:<channel>"` (nur erlaubte Kanäle). Wechsel = kurze
+Neuverbindung des WS (Mikrofon bleibt). Alte Single-Channel-Tokens
+(`room` exakt) funktionieren weiter.
 
 **Persistenz:** Server-Adresse, Token sowie PTT-Taste/-Modus/Lautstärke werden
 in `localStorage` gespeichert und beim nächsten Start **vorausgefüllt** – die
@@ -103,8 +137,15 @@ Standard-Server: `wss://beta-leitra.duckdns.org`.
 
 ## Versionsstand / Historie
 
-- **v0.1.2 = aktueller, erfolgreich gebauter Release** (Fix: IIFE-Guard gegen
-  Doppel-Auswertung – das war die echte Ursache für den „toten" Einwählen-Button).
+- **v0.2.0 = aktueller Release**: Passwort-Einwahl (Server + Fraktions-Funk-
+  Passwort + Name) statt Token-Kopieren; Kanäle kommen dynamisch aus dem
+  Backend (`/api/funk/join`) und sind im Dashboard frei anlegbar. Login-Felder
+  (Server/Passwort/Name) werden in `localStorage` vorausgefüllt.
+- v0.1.3: eigener TURN-Server (Audio über NAT hinweg),
+  fraktionsweites Token + **Kanalwechsel** im Client, Token-Karte auf der
+  Leitstellen-Seite.
+- v0.1.2: IIFE-Guard gegen Doppel-Auswertung (echte Ursache des „toten"
+  Einwählen-Buttons).
 - v0.1.1: WebView2-Mic-Autogrant, `getUserMedia`-Timeout (8 s), Fehlerleiste,
   `devtools`-Feature.
 - v0.1.0: Erstversion.
@@ -112,8 +153,9 @@ Standard-Server: `wss://beta-leitra.duckdns.org`.
 ## Offen / noch zu tun
 
 - **Echter Test auf Windows-Hardware** steht aus: (1) reagiert „Einwählen" nun,
-  (2) Mikrofon in WebView2 wirklich nutzbar, (3) **Sprachtest zu zweit** (zwei
-  Peers im selben Kanal – eine Person hört sich selbst nicht).
+  (2) Mikrofon in WebView2 wirklich nutzbar, (3) **Sprachtest zu zweit** an
+  verschiedenen Orten (TURN ist jetzt da – sollte darüber laufen; verifizieren),
+  (4) Kanalwechsel im Client.
 - **Auth bequemer / Sitzung dauerhaft:** aktuell manuelles Token (~1 h), Server
   und Token werden aber schon in `localStorage` gespeichert und vorausgefüllt
   (Sitzung „bleibt bestehen"). Für eine **wirklich dauerhafte** Sitzung (kein
@@ -123,8 +165,8 @@ Standard-Server: `wss://beta-leitra.duckdns.org`.
 - **Auto-Reconnect:** Beim Start wird (noch) nicht automatisch wieder
   eingewählt; der Nutzer klickt „Einwählen". Könnte man ergänzen, sobald Token
   nicht mehr ablaufen.
-- **TURN:** nur STUN als Default; bei strengen/symmetrischen NATs kann ein
-  TURN-Server nötig sein (dann im Client-ICE ergänzen).
+- **TURN** ist eingerichtet (coturn) und reist im Token mit; bei sehr strengen
+  Netzen ggf. zusätzlich TURN über Port 443/TLS anbieten.
 - **Komfort:** kein Tray-Icon / kein Autostart; Tastenbelegung nur Keyboard
   (keine Maustasten als PTT).
 - **Root-Cause** der Doppel-Auswertung ist nicht abschließend geklärt (sauber
