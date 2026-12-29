@@ -298,7 +298,10 @@ function closePeer(peerId) {
 function ensurePeer(peerId) {
   let pc = state.pcs.get(peerId);
   if (pc) return pc;
-  pc = new RTCPeerConnection({ iceServers: state.iceServers });
+  // iceTransportPolicy "relay": erzwingt die Verbindung über den TURN-Relay.
+  // Direkte/UDP-Wege scheitern in vielen Netzen (NAT/Firewall); über den Relay
+  // (TCP) klappt es zuverlässig. Serverseitig verifiziert.
+  pc = new RTCPeerConnection({ iceServers: state.iceServers, iceTransportPolicy: "relay" });
   state.pcs.set(peerId, pc);
   if (state.localStream) {
     for (const t of state.localStream.getTracks()) pc.addTrack(t, state.localStream);

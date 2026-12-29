@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "leitra-funk"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "serde",
  "serde_json",

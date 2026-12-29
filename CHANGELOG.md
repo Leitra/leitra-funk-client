@@ -4,6 +4,16 @@ Alle nennenswerten Änderungen am **Leitra Funk** Desktop-Client.
 Format orientiert an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/);
 Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [0.3.7] – 2026-12-29
+### Behoben
+- **Verbindung blieb bei „verbindet…" hängen / kein Ton.** Ursache: In vielen
+  Netzen (restriktive NAT/Firewall, blockiertes UDP) kam keine direkte Peer-
+  Verbindung zustande; der direkte und der UDP-Relay-Weg scheiterten. Serverseitig
+  verifiziert: TURN über **TCP** funktioniert zuverlässig, UDP nicht. Der Client
+  erzwingt jetzt `iceTransportPolicy: "relay"` – alle Funkverbindungen laufen über
+  den TURN-Relay (TCP). In einem Zwei-Browser-Test gegen den echten Server bestätigt
+  (Audio fließt, Status „connected").
+
 ## [0.3.6] – 2026-12-29
 ### Behoben
 - **Stimme war trotz bestehender Verbindung nicht hörbar.** Die Diagnose zeigte
