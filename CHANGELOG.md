@@ -4,6 +4,18 @@ Alle nennenswerten Änderungen am **Leitra Funk** Desktop-Client.
 Format orientiert an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/);
 Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [0.3.4] – 2026-12-29
+### Behoben
+- **Sprachübertragung (man hörte die Gegenseite nicht):** Zwei Ursachen beseitigt.
+  1. **ICE-Kandidaten gingen verloren:** Kandidaten, die vor der Remote-Description
+     eintrafen, warf `addIceCandidate` weg → über verschiedene Netze kam keine
+     Medienverbindung zustande. Sie werden jetzt zwischengespeichert und nach
+     `setRemoteDescription` nachgereicht.
+  2. **Remote-Audio stumm in WebViews:** Das `<audio>`-Element hängt jetzt im DOM
+     (WKWebView/WebView2 gaben Ton aus einem losgelösten Element nicht zuverlässig
+     wieder); zusätzlich `muted=false` erzwungen.
+- Gleiche Korrektur im Web-Dashboard-Funk.
+
 ## [0.3.3] – 2026-12-29
 ### Hinzugefügt
 - Neues **Leitra-App-Icon** (Fenster, Installer, Dock/Taskbar).

@@ -74,6 +74,7 @@ const state = {
   ws: null,
   pcs: new Map(), // peerId -> RTCPeerConnection
   audio: new Map(), // peerId -> HTMLAudioElement
+  pending: new Map(), // peerId -> [RTCIceCandidateInit] (vor setRemoteDescription)
   members: new Map(), // peerId -> { name, rank, talking }
   localStream: null,
   localTrack: null,
@@ -243,9 +244,14 @@ function attachAudio(peerId, stream) {
   if (!a) {
     a = new Audio();
     a.autoplay = true;
+    // In den DOM hängen (versteckt): WKWebView/WebView2 geben Ton aus einem
+    // losgelösten <audio>-Element nicht zuverlässig wieder.
+    a.style.display = "none";
+    document.body.appendChild(a);
     state.audio.set(peerId, a);
   }
   a.srcObject = stream;
+  a.muted = false;
   a.volume = state.incomingMuted ? 0 : state.volume;
   a.play().catch(() => {});
 }
@@ -264,9 +270,11 @@ function closePeer(peerId) {
     try {
       a.pause();
       a.srcObject = null;
+      a.remove();
     } catch {}
     state.audio.delete(peerId);
   }
+  state.pending.delete(peerId);
 }
 
 function ensurePeer(peerId) {
@@ -308,8 +316,26 @@ async function onSignal(from, data) {
         await pc.setLocalDescription(ans);
         send({ t: "signal", to: from, data: { sdp: pc.localDescription } });
       }
+      // Remote-Description gesetzt -> zwischengespeicherte Kandidaten nachreichen.
+      const queued = state.pending.get(from);
+      if (queued && queued.length) {
+        state.pending.delete(from);
+        for (const cand of queued) {
+          try {
+            await pc.addIceCandidate(cand);
+          } catch {}
+        }
+      }
     } else if (data.candidate) {
-      await pc.addIceCandidate(data.candidate);
+      // Erst nach gesetzter Remote-Description hinzufügen, sonst geht der
+      // Kandidat verloren (addIceCandidate wirft) -> ggf. keine Verbindung.
+      if (pc.remoteDescription && pc.remoteDescription.type) {
+        await pc.addIceCandidate(data.candidate);
+      } else {
+        const list = state.pending.get(from) || [];
+        list.push(data.candidate);
+        state.pending.set(from, list);
+      }
     }
   } catch {}
 }
@@ -661,6 +687,7 @@ function teardown() {
     state.ws = null;
   }
   for (const id of Array.from(state.pcs.keys())) closePeer(id);
+  state.pending.clear();
   if (state.localStream) {
     for (const t of state.localStream.getTracks()) t.stop();
     state.localStream = null;

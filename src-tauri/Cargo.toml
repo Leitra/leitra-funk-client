@@ -1,6 +1,6 @@
 [package]
 name = "leitra-funk"
-version = "0.3.3"
+version = "0.3.4"
 description = "Leitra Funk – Desktop-Client für den Fraktionsfunk"
 authors = ["Leitra"]
 edition = "2021"
