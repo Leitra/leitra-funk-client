@@ -4,6 +4,19 @@ Alle nennenswerten Änderungen am **Leitra Funk** Desktop-Client.
 Format orientiert an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/);
 Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [0.3.6] – 2026-12-29
+### Behoben
+- **Stimme war trotz bestehender Verbindung nicht hörbar.** Die Diagnose zeigte
+  „verbunden" bei beiden – die WebRTC-Verbindung stand also, nur der Ton kam
+  nicht an. Ursache: Die Ausgabe über WebAudio (v0.3.5) trifft einen bekannten
+  Chromium-Bug, bei dem ein **Remote-Stream** über WebAudio stumm bleibt (der
+  Piep war hörbar, weil er lokal erzeugt wird). Der eingehende Funk läuft jetzt
+  wieder **direkt über ein entstummtes `<audio>`-Element** – der zuverlässige
+  Weg für WebRTC-Audio. Lautstärke/Stummschaltung wirken darauf.
+- Gleiche Korrektur im Web-Dashboard-Funk.
+- Neu: **Verbindungsanzeige** im Web-Funk (pro Gegenstelle: verbunden/…,
+  und ob Audiodaten ankommen) zur schnellen Diagnose.
+
 ## [0.3.5] – 2026-12-29
 ### Behoben
 - **Stimme war nicht hörbar (nur der Piep-Ton):** In der WebView gab das

@@ -73,8 +73,7 @@ const store = {
 const state = {
   ws: null,
   pcs: new Map(), // peerId -> RTCPeerConnection
-  audio: new Map(), // peerId -> HTMLAudioElement (stummes Pump-Element)
-  audioNodes: new Map(), // peerId -> { src, gain } (WebAudio-Ausgabe)
+  audio: new Map(), // peerId -> HTMLAudioElement (direkte Audioausgabe)
   pending: new Map(), // peerId -> [RTCIceCandidateInit] (vor setRemoteDescription)
   members: new Map(), // peerId -> { name, rank, talking }
   localStream: null,
@@ -237,52 +236,40 @@ function send(obj) {
 // --- WebRTC -----------------------------------------------------------------
 function applyVolume() {
   const v = state.incomingMuted ? 0 : state.volume;
-  // Ausgabe läuft über WebAudio-Gain-Nodes (das <audio>-Element bleibt stumm).
-  for (const n of state.audioNodes.values()) {
+  for (const a of state.audio.values()) {
     try {
-      n.gain.gain.value = v;
+      a.volume = v;
     } catch {}
   }
 }
 
 function attachAudio(peerId, stream) {
-  // 1) Stummes <audio>-Element: hält die WebRTC-Empfangspipeline am Laufen
-  //    (Chromium/WebView decodiert Remote-Audio sonst nicht, wenn nur WebAudio
-  //    als Senke dient). Die eigentliche Ausgabe macht WebAudio (siehe unten).
+  // Remote-Audio direkt über ein <audio>-Element ausgeben (der zuverlässige Weg
+  // für WebRTC-Streams). Element hängt im DOM, ist NICHT stumm und bekommt die
+  // eingestellte Lautstärke. Ein Remote-Stream NUR über WebAudio bleibt in
+  // Chromium/WebView wegen eines bekannten Bugs stumm – daher kein WebAudio hier.
   let a = state.audio.get(peerId);
   if (!a) {
     a = new Audio();
     a.autoplay = true;
-    a.muted = true;
     a.style.display = "none";
     document.body.appendChild(a);
     state.audio.set(peerId, a);
   }
   a.srcObject = stream;
+  a.muted = false;
+  a.volume = state.incomingMuted ? 0 : state.volume;
   a.play().catch(() => {});
-
-  // 2) Eigentliche Tonausgabe über WebAudio – derselbe Pfad wie der Piep, der
-  //    nachweislich hörbar ist. Das behebt stumme <audio>-Elemente in WebViews.
-  try {
-    const ctx = audioCtx();
-    const prev = state.audioNodes.get(peerId);
-    if (prev) {
-      try { prev.src.disconnect(); prev.gain.disconnect(); } catch {}
-    }
-    const src = ctx.createMediaStreamSource(stream);
-    const gain = ctx.createGain();
-    gain.gain.value = state.incomingMuted ? 0 : state.volume;
-    src.connect(gain);
-    gain.connect(ctx.destination);
-    state.audioNodes.set(peerId, { src, gain });
-  } catch {}
 }
 
 // Autoplay-Freischaltung: WebViews blockieren Audio, bis der Nutzer interagiert
-// hat. Bei jeder Geste den AudioContext reaktivieren und Pump-Elemente starten.
+// hat. Bei jeder Geste den AudioContext (für den Piep) reaktivieren und die
+// Audio-Elemente erneut starten.
 function resumePlayback() {
   if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
   for (const a of state.audio.values()) {
+    a.muted = false;
+    a.volume = state.incomingMuted ? 0 : state.volume;
     a.play().catch(() => {});
   }
 }
@@ -304,11 +291,6 @@ function closePeer(peerId) {
       a.remove();
     } catch {}
     state.audio.delete(peerId);
-  }
-  const n = state.audioNodes.get(peerId);
-  if (n) {
-    try { n.src.disconnect(); n.gain.disconnect(); } catch {}
-    state.audioNodes.delete(peerId);
   }
   state.pending.delete(peerId);
 }
