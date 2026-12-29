@@ -256,6 +256,16 @@ function attachAudio(peerId, stream) {
   a.play().catch(() => {});
 }
 
+// Autoplay-Freischaltung: WebViews blockieren das Abspielen eingehender
+// Streams, bis der Nutzer interagiert hat. Bei jeder Geste erneut starten.
+function resumePlayback() {
+  if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
+  for (const a of state.audio.values()) {
+    a.muted = false;
+    a.play().catch(() => {});
+  }
+}
+
 function closePeer(peerId) {
   const pc = state.pcs.get(peerId);
   if (pc) {
@@ -671,6 +681,7 @@ function onConnected() {
   renderMembers();
   updatePttHint();
   beep(1200, 60);
+  resumePlayback();
   // Globalen Hotkey registrieren.
   registerGlobalPtt();
 }
@@ -871,6 +882,11 @@ function init() {
 
   el.connectBtn.addEventListener("click", connect);
   el.leaveBtn.addEventListener("click", () => disconnect(false));
+
+  // Jede Nutzer-Geste schaltet (falls nötig) die Audiowiedergabe frei.
+  window.addEventListener("pointerdown", () => {
+    if (state.selfId) resumePlayback();
+  });
 
   el.keyBtn.addEventListener("click", () => setCapturing(!state.capturing));
 

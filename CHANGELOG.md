@@ -14,6 +14,9 @@ Versionen folgen [SemVer](https://semver.org/lang/de/).
   2. **Remote-Audio stumm in WebViews:** Das `<audio>`-Element hängt jetzt im DOM
      (WKWebView/WebView2 gaben Ton aus einem losgelösten Element nicht zuverlässig
      wieder); zusätzlich `muted=false` erzwungen.
+  3. **Autoplay blockiert:** Eingehender Funk wird jetzt bei jeder Nutzer-Geste
+     (und direkt nach dem Einwählen) freigeschaltet, da Browser/WebViews das
+     automatische Abspielen sonst unterbinden.
 - Gleiche Korrektur im Web-Dashboard-Funk.
 
 ## [0.3.3] – 2026-12-29
