@@ -181,3 +181,8 @@ html, body {
 .update-ico { display: inline-block; font-size: 13px; line-height: 1; }
 .update-btn.spin .update-ico { animation: upspin 1s linear infinite; }
 @keyframes upspin { to { transform: rotate(360deg); } }
+
+/* Mikrofon-Test-Hinweis unter dem Pegel-Balken */
+.mic-hint { margin: .35rem 0 0; font-size: .78rem; line-height: 1.3; color: var(--muted, #8b93a7); }
+.mic-hint.ok { color: #4caf50; }
+.mic-hint.warn { color: #ff6b6b; font-weight: 600; }

@@ -115,6 +115,7 @@ const el = {
   pttLabel: $("pttLabel"),
   pttHint: $("pttHint"),
   levelBar: $("levelBar"),
+  micHint: $("micHint"),
   keyBtn: $("keyBtn"),
   muteBtn: $("muteBtn"),
   volume: $("volume"),
@@ -413,6 +414,61 @@ function stopTx() {
 function toggleTx() {
   state.transmitting ? stopTx() : startTx();
 }
+// Dauerhafter Mikrofon-Pegel + Stille-Erkennung (läuft, solange verbunden).
+function startMicMeter() {
+  if (!state.meterAnalyser) return;
+  const data = new Uint8Array(state.meterAnalyser.frequencyBinCount);
+  let silentMs = 0;
+  let lastT = performance.now();
+  let everHeard = false;
+  const tick = () => {
+    if (!state.meterAnalyser) return;
+    state.meterAnalyser.getByteTimeDomainData(data);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = Math.abs(data[i] - 128);
+      if (v > peak) peak = v;
+    }
+    // Pegel-Balken anzeigen, wenn nicht gerade die Sende-Loop läuft.
+    if (!state.transmitting) {
+      el.levelBar.style.width = Math.min(100, Math.round((peak / 90) * 100)) + "%";
+    }
+    const now = performance.now();
+    const dt = now - lastT;
+    lastT = now;
+    if (peak < 3) silentMs += dt;
+    else { silentMs = 0; everHeard = true; }
+    if (el.micHint) {
+      if (everHeard) {
+        el.micHint.textContent = "🎙 Mikrofon aktiv";
+        el.micHint.className = "mic-hint ok";
+      } else if (silentMs > 4000) {
+        el.micHint.textContent =
+          "⚠ Kein Mikrofonsignal – prüfe Eingabegerät & Mikrofon-Rechte (System/App)";
+        el.micHint.className = "mic-hint warn";
+      } else {
+        el.micHint.textContent = "Mikrofon wird geprüft …";
+        el.micHint.className = "mic-hint";
+      }
+    }
+    state.meterRaf = requestAnimationFrame(tick);
+  };
+  state.meterRaf = requestAnimationFrame(tick);
+}
+
+function stopMicMeter() {
+  if (state.meterRaf) cancelAnimationFrame(state.meterRaf);
+  state.meterRaf = null;
+  if (state.meterStream) {
+    for (const t of state.meterStream.getTracks()) {
+      try { t.stop(); } catch {}
+    }
+    state.meterStream = null;
+  }
+  state.meterAnalyser = null;
+  if (el.micHint) { el.micHint.textContent = ""; el.micHint.className = "mic-hint"; }
+}
+
 function levelLoop() {
   if (!state.analyser) return;
   const data = new Uint8Array(state.analyser.frequencyBinCount);
@@ -535,6 +591,26 @@ async function connect() {
     return;
   }
   state.localTrack = state.localStream.getAudioTracks()[0] || null;
+
+  // Dauerhafter Mikrofon-Test: ein KLON des Mikrofon-Tracks bleibt IMMER aktiv
+  // (unabhängig vom PTT-Gate) und speist einen eigenen Analyser. So ist jederzeit
+  // sichtbar, ob das Mikrofon überhaupt etwas aufnimmt – auch ohne zu funken.
+  try {
+    const ctx = audioCtx();
+    if (state.localTrack) {
+      const meterTrack = state.localTrack.clone(); // erbt enabled=true
+      state.meterStream = new MediaStream([meterTrack]);
+      const msrc = ctx.createMediaStreamSource(state.meterStream);
+      const man = ctx.createAnalyser();
+      man.fftSize = 512;
+      msrc.connect(man);
+      state.meterAnalyser = man;
+    }
+  } catch {
+    state.meterAnalyser = null;
+  }
+
+  // Erst NACH dem Klonen das Sende-Gate schließen (Klon bleibt aktiv).
   if (state.localTrack) state.localTrack.enabled = false;
 
   try {
@@ -693,6 +769,8 @@ function onConnected() {
   updatePttHint();
   beep(1200, 60);
   resumePlayback();
+  // Dauerhaften Mikrofon-Test starten (zeigt an, ob das Mikrofon aufnimmt).
+  startMicMeter();
   // Globalen Hotkey registrieren.
   registerGlobalPtt();
 }
@@ -710,6 +788,7 @@ function teardown() {
   }
   for (const id of Array.from(state.pcs.keys())) closePeer(id);
   state.pending.clear();
+  stopMicMeter();
   if (state.localStream) {
     for (const t of state.localStream.getTracks()) t.stop();
     state.localStream = null;
